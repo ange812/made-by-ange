@@ -1,0 +1,369 @@
+-- Universal Executor Compatibility Layer
+local CoreGui = game:GetService("CoreGui")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
+
+-- State Variables
+local speed = 0 
+local radius = 4 
+local angle = 0
+local systemOn = true 
+local masterDisabled = false
+local tiltX = 0
+local targetPlayerName = "" 
+
+local lastClickTimes = {}
+for i = 1, 16 do lastClickTimes[i] = 0 end
+local DOUBLE_CLICK_TIME = 0.3
+
+local activeButtons = {}
+for i = 1, 16 do activeButtons[i] = true end 
+
+local explosionCooldowns = {}
+
+-- Dynamic GUI Creation
+local targetParent = gethui and gethui() or CoreGui:FindFirstChild("RobloxGui") or CoreGui
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "AngeAccessoryOrbit"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = targetParent
+
+-- Main Panel Frame
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 340, 0, 605) 
+frame.Position = UDim2.new(0.5, -170, 0.5, -302)
+frame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+frame.Active = true
+frame.Draggable = true 
+frame.Parent = screenGui
+
+-- Open/Close Control Layer
+local openButton = Instance.new("TextButton")
+openButton.Size = UDim2.new(0, 70, 0, 35)
+openButton.Position = UDim2.new(0.05, 0, 0.2, 0)
+openButton.Text = "Open"
+openButton.BackgroundColor3 = Color3.fromRGB(0, 170, 255)
+openButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+openButton.Visible = false
+openButton.Active = true
+openButton.Draggable = true
+openButton.Parent = screenGui
+
+local closeButton = Instance.new("TextButton")
+closeButton.Size = UDim2.new(0, 30, 0, 30)
+closeButton.Position = UDim2.new(1, -35, 0, 5)
+closeButton.Text = "X"
+closeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+closeButton.Parent = frame
+
+closeButton.MouseButton1Click:Connect(function() frame.Visible = false openButton.Visible = true end)
+openButton.MouseButton1Click:Connect(function() frame.Visible = true openButton.Visible = false end)
+
+-- Speed UI Box
+local speedBox = Instance.new("TextBox")
+speedBox.Size = UDim2.new(0, 130, 0, 35)
+speedBox.Position = UDim2.new(0, 15, 0, 15)
+speedBox.Text = "0"
+speedBox.PlaceholderText = "Speed"
+speedBox.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+speedBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+speedBox.Parent = frame
+
+-- Distance UI Box
+local distanceBox = Instance.new("TextBox")
+distanceBox.Size = UDim2.new(0, 130, 0, 35)
+distanceBox.Position = UDim2.new(0, 155, 0, 15)
+distanceBox.Text = "4"
+distanceBox.PlaceholderText = "Distance"
+distanceBox.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
+distanceBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+distanceBox.Parent = frame
+
+-- Master System Switch
+local toggleSystemButton = Instance.new("TextButton")
+toggleSystemButton.Size = UDim2.new(0, 130, 0, 35)
+toggleSystemButton.Position = UDim2.new(0, 15, 0, 60)
+toggleSystemButton.Text = "System: ON"
+toggleSystemButton.BackgroundColor3 = Color3.fromRGB(0, 170, 255)
+toggleSystemButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+toggleSystemButton.Parent = frame
+
+-- Re-scan / Reset Button
+local resetButton = Instance.new("TextButton")
+resetButton.Size = UDim2.new(0, 130, 0, 35)
+resetButton.Position = UDim2.new(0, 155, 0, 60)
+resetButton.Text = "Reset & Re-scan"
+resetButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+resetButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+resetButton.Parent = frame
+
+-- RESTORED FEATURE: Target Lock Input Box
+local targetBox = Instance.new("TextBox")
+targetBox.Size = UDim2.new(0, 270, 0, 30)
+targetBox.Position = UDim2.new(0, 15, 0, 105)
+targetBox.Text = ""
+targetBox.PlaceholderText = "Target (First 3 Letters)"
+targetBox.BackgroundColor3 = Color3.fromRGB(65, 65, 65)
+targetBox.TextColor3 = Color3.fromRGB(255, 255, 0) 
+targetBox.Parent = frame
+
+-- Grid Layout Container
+local gridFrame = Instance.new("Frame")
+gridFrame.Size = UDim2.new(0, 310, 0, 310)
+gridFrame.Position = UDim2.new(0, 15, 0, 145)
+gridFrame.BackgroundTransparency = 1
+gridFrame.Parent = frame
+
+local gridLayout = Instance.new("UIGridLayout")
+gridLayout.CellSize = UDim2.new(0, 70, 0, 70)
+gridLayout.CellPadding = UDim2.new(0, 10, 0, 10)
+gridLayout.FillDirectionMaxCells = 4
+gridLayout.Parent = gridFrame
+
+-- ==========================================
+-- INTERACTIVE JOYSTICK ENGINE SYSTEM
+-- ==========================================
+local joystickBase = Instance.new("Frame")
+joystickBase.Size = UDim2.new(0, 100, 0, 100)
+joystickBase.Position = UDim2.new(0.5, -50, 1, -115)
+joystickBase.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+joystickBase.Parent = frame
+
+local baseCorner = Instance.new("UICorner")
+baseCorner.CornerRadius = UDim.new(1, 0)
+baseCorner.Parent = joystickBase
+
+local joystickStick = Instance.new("TextButton")
+joystickStick.Size = UDim2.new(0, 40, 0, 40)
+joystickStick.Position = UDim2.new(0.5, -20, 0.5, -20)
+joystickStick.BackgroundColor3 = Color3.fromRGB(0, 170, 255)
+joystickStick.Text = ""
+joystickStick.Parent = joystickBase
+
+local stickCorner = Instance.new("UICorner")
+stickCorner.CornerRadius = UDim.new(1, 0)
+stickCorner.Parent = joystickStick
+
+local draggingStick = false
+local inputObject = nil
+
+joystickStick.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		draggingStick = true
+		inputObject = input
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if draggingStick and input == inputObject then
+		local baseCenter = joystickBase.AbsolutePosition + (joystickBase.AbsoluteSize / 2)
+		local inputPosition = Vector2.new(input.Position.X, input.Position.Y)
+		local direction = inputPosition - baseCenter
+		local distance = direction.Magnitude
+		
+		local maxRadius = joystickBase.AbsoluteSize.X / 2
+		if distance > maxRadius then
+			direction = direction.Unit * maxRadius
+			distance = maxRadius
+		end
+		
+		joystickStick.Position = UDim2.new(0.5, direction.X - 20, 0.5, direction.Y - 20)
+		
+		local normalizedX = direction.X / maxRadius
+		local normalizedY = direction.Y / maxRadius
+		
+		speed = -normalizedY * 15 
+		tiltX = normalizedX * 2   
+		
+		speedBox.Text = string.format("%.1f", speed)
+	end
+end)
+
+joystickStick.InputEnded:Connect(function(input)
+	if input == inputObject then draggingStick = false inputObject = nil joystickStick.Position = UDim2.new(0.5, -20, 0.5, -20) end
+end)
+
+-- ==========================================
+-- DYNAMIC TARGET LOCK SCANNER ENGINE
+-- ==========================================
+local function getActiveOrbitCenter()
+	if targetPlayerName == "" then
+		return humanoidRootPart
+	end
+	
+	for _, p in ipairs(Players:GetPlayers()) do
+		if string.sub(string.lower(p.Name), 1, string.len(targetPlayerName)) == targetPlayerName then
+			if p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+				return p.Character.HumanoidRootPart
+			end
+		end
+	end
+	
+	return humanoidRootPart
+end
+
+-- ==========================================
+-- ACCESSORY CONTACT EXPLOSION LOGIC
+-- ==========================================
+local function setupAccessoryExplosions(accessory)
+	local handle = accessory:FindFirstChild("Handle")
+	if not handle then return end
+
+	handle.CanTouch = true
+
+	local connection
+	connection = handle.Touched:Connect(function(hit)
+		if not systemOn or hit:IsDescendantOf(character) or hit:IsA("Accessory") then return end
+		
+		local currentCenterPart = getActiveOrbitCenter()
+		if currentCenterPart and hit:IsDescendantOf(currentCenterPart.Parent) then return end
+		
+		local now = os.clock()
+		local lastExplosion = explosionCooldowns[accessory] or 0
+		
+		if (now - lastExplosion) > 0.4 then
+			explosionCooldowns[accessory] = now
+			
+			local explosion = Instance.new("Explosion")
+			explosion.BlastRadius = 12
+			explosion.BlastPressure = 400000 
+			explosion.Position = handle.Position
+			explosion.ExplosionType = Enum.ExplosionType.NoCraters 
+			explosion.Parent = workspace
+		end
+	end)
+end
+
+-- ==========================================
+-- UTILITY MANAGEMENT & MATH SYSTEMS
+-- ==========================================
+local function getAccessoriesList()
+	local list = {}
+	if player.Character then
+		for _, child in ipairs(player.Character:GetChildren()) do
+			if child:IsA("Accessory") and child:FindFirstChild("Handle") then table.insert(list, child) end
+		end
+	end
+	return list
+end
+
+local function updateButtonLabels()
+	local currentAccessories = getAccessoriesList()
+	for i = 1, 16 do
+		local btn = gridFrame:FindFirstChild("Button" .. i)
+		if btn then
+			local accessory = currentAccessories[i]
+			if accessory then
+				local name = accessory.Name
+				if string.len(name) > 8 then name = string.sub(name, 1, 6) .. ".." end
+				btn.Text = name
+				setupAccessoryExplosions(accessory) 
+			else
+				btn.Text = "Empty"
+			end
+		end
+	end
+end
+
+local function restoreEverythingToNormal()
+	speed = 0 radius = 4 tiltX = 0 targetPlayerName = ""
+	speedBox.Text = "0" distanceBox.Text = "4" targetBox.Text = ""
+	joystickStick.Position = UDim2.new(0.5, -20, 0.5, -20)
+	
+	if player.Character then
+		for _, child in ipairs(player.Character:GetChildren()) do
+			if child:IsA("Accessory") and child:FindFirstChild("Handle") then
+				local handle = child.Handle
+				handle.Anchored = false
+				handle.CanCollide = true
+			end
+		end
+	end
+end
+
+toggleSystemButton.MouseButton1Click:Connect(function()
+	systemOn = not systemOn
+	if systemOn then toggleSystemButton.Text = "System: ON" toggleSystemButton.BackgroundColor3 = Color3.fromRGB(0, 170, 255)
+	else toggleSystemButton.Text = "System: OFF" toggleSystemButton.BackgroundColor3 = Color3.fromRGB(120, 120, 120) restoreEverythingToNormal() end
+end)
+
+targetBox.FocusLost:Connect(function()
+	targetPlayerName = string.lower(targetBox.Text)
+end)resetButton.MouseButton1Click:Connect(function() restoreEverythingToNormal() task.wait(0.2) updateButtonLabels() end)
+speedBox.FocusLost:Connect(function() speed = tonumber(speedBox.Text) or speed speedBox.Text = tostring(speed) end)
+distanceBox.FocusLost:Connect(function() radius = tonumber(distanceBox.Text) or radius distanceBox.Text = tostring(radius) end)
+for i = 1, 16 do
+local btn = Instance.new("TextButton")
+btn.Name = "Button" .. i
+btn.Text = "Empty"
+btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+btn.TextSize = 10
+btn.TextWrapped = true
+btn.BackgroundColor3 = Color3.fromRGB(0, 255, 0)
+btn.Parent = gridFrame
+btn.MouseButton1Click:Connect(function()
+local now = os.clock()
+if (now - lastClickTimes[i]) < DOUBLE_CLICK_TIME then
+if activeButtons[i] == true then
+for j = 1, 16 do
+local otherBtn = gridFrame:FindFirstChild("Button" .. j)
+if j == i then activeButtons[j] = true if otherBtn then otherBtn.BackgroundColor3 = Color3.fromRGB(0, 255, 0) end
+else activeButtons[j] = false if otherBtn then otherBtn.BackgroundColor3 = Color3.fromRGB(255, 0, 0) end end
+end
+else activeButtons[i] = false btn.BackgroundColor3 = Color3.fromRGB(255, 0, 0) end
+return
+end
+lastClickTimes[i] = now
+activeButtons[i] = not activeButtons[i]
+btn.BackgroundColor3 = activeButtons[i] and Color3.fromRGB(0, 255, 0) or Color3.fromRGB(255, 0, 0)
+end)
+end
+task.spawn(function() task.wait(0.5) updateButtonLabels() end)
+-- Core Rendering Loop
+RunService.RenderStepped:Connect(function(dt)
+if not systemOn then return end
+character = player.Character
+if not character or not character:Parent then return end
+humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
+if not humanoidRootPart then return end
+angle = angle + (speed * dt)
+local accessories = getAccessoriesList()
+local orbitCenterPart = getActiveOrbitCenter()
+if not orbitCenterPart or not orbitCenterPart:IsDescendantOf(workspace) then
+orbitCenterPart = humanoidRootPart
+end
+for idx, accessory in ipairs(accessories) do
+if not activeButtons[idx] or masterDisabled then
+local handle = accessory:FindFirstChild("Handle")
+if handle and handle.Anchored then handle.Anchored = false handle.CanCollide = true end
+end
+end
+local movingAccessories = {}
+for idx, accessory in ipairs(accessories) do
+if activeButtons[idx] and not masterDisabled then table.insert(movingAccessories, accessory) end
+end
+local count = #movingAccessories
+if count > 0 then
+for i, accessory in ipairs(movingAccessories) do
+local handle = accessory.Handle
+for _, weld in ipairs(handle:GetChildren()) do
+if weld:IsA("Weld") or weld:IsA("Motor6D") or weld:IsA("WeldConstraint") then weld:Destroy() end
+end
+handle.Anchored = true
+handle.CanCollide = false
+local offsetAngle = angle + ((i / count) * math.pi * 2)
+local basePos = Vector3.new(math.cos(offsetAngle) * radius, 0, math.sin(offsetAngle) * radius)
+local rotatedCFrame = CFrame.new(orbitCenterPart.Position) * CFrame.Angles(tiltX, 0, tiltX / 2) * CFrame.new(basePos)
+handle.CFrame = rotatedCFrame
+end
+end
+end)
+player.CharacterAdded:Connect(function(newChar) character = newChar humanoidRootPart = character:WaitForChild("HumanoidRootPart") task.wait(0.5) updateButtonLabels() end)
+
+
